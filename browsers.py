@@ -1,9 +1,9 @@
-"""Signing in to YouTube with the browser someone chooses.
+"""Signing in to YouTube, X or Reddit with the browser someone chooses.
 
 yt-dlp can read Firefox's sign-in directly. Chrome, Edge and the like lock theirs
 so that only they can read it. For those, Quickslop keeps a separate profile: the
 person signs in there once, in a normal window of that browser, and the browser
-itself hands over the YouTube cookies when a video is downloaded.
+itself hands over that one site's cookies when something is downloaded.
 """
 from __future__ import annotations
 
@@ -18,7 +18,13 @@ from pathlib import Path
 from media import Cancelled, MediaError, Runner
 
 PROFILES = Path(os.environ.get("QUICKSLOP_PROFILES") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Quickslop/sign-in")
-PAGE = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F"
+SITES = {
+    # id: name, sign-in page, where its cookies belong, and the ones it only sets for an account.
+    "youtube": ("YouTube", "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F",
+        ("youtube.com",), {"SAPISID", "__Secure-1PAPISID", "__Secure-3PAPISID"}),
+    "x": ("X", "https://x.com/i/flow/login", ("x.com", "twitter.com"), {"auth_token"}),
+    "reddit": ("Reddit", "https://www.reddit.com/login/", ("reddit.com",), {"reddit_session"}),
+}  # fmt: skip
 KNOWN = {  # program: id, name
     "msedge.exe": ("edge", "Microsoft Edge"),
     "chrome.exe": ("chrome", "Google Chrome"),
@@ -27,7 +33,6 @@ KNOWN = {  # program: id, name
     "opera.exe": ("opera", "Opera"),
     "vivaldi.exe": ("vivaldi", "Vivaldi"),
 }
-SIGNED_IN = {"SAPISID", "__Secure-1PAPISID", "__Secure-3PAPISID"}  # YouTube only sets these for an account.
 QUIET = ["--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-background-mode"]
 
 
@@ -72,19 +77,25 @@ def _browser(key: str) -> dict:
     return browser
 
 
-def signed_in(key: str) -> bool:
-    return (PROFILES / key / "signed-in").is_file()
+def _mark(key: str, site: str) -> Path:
+    """A file that says someone finished signing in to this site."""
+    return PROFILES / key / ("signed-in" if site == "youtube" else f"signed-in-{site}")
 
 
-def sign_in(key: str, runner: Runner) -> None:
+def signed_in(key: str, site: str) -> bool:
+    return _mark(key, site).is_file()
+
+
+def sign_in(key: str, site: str, runner: Runner) -> None:
     """Open a sign-in window and wait until it's closed. Raises if nobody signed in."""
     import desktop
 
     browser, profile = _browser(key), PROFILES / key
+    site_name, page, _, proof = SITES[site]
     profile.mkdir(parents=True, exist_ok=True)
-    (profile / "signed-in").unlink(missing_ok=True)
+    _mark(key, site).unlink(missing_ok=True)
     proc = runner.start(
-        [browser["program"], f"--user-data-dir={profile}", *QUIET, "--new-window", PAGE],
+        [browser["program"], f"--user-data-dir={profile}", *QUIET, "--new-window", page],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -92,26 +103,31 @@ def sign_in(key: str, runner: Runner) -> None:
     proc.wait()
     try:
         runner.done(proc)
-        if not any(cookie["name"] in SIGNED_IN for cookie in _cookies(key)):
-            raise MediaError(f"You weren't signed in to YouTube when that window closed. Choose {browser['name']} to try again.")
+        if not any(cookie["name"] in proof for cookie in _cookies(key, site)):
+            raise MediaError(f"You weren't signed in to {site_name} when that window closed. Choose {browser['name']} to try again.")
     except (Cancelled, MediaError):
-        forget(key)  # Don't keep a half-finished sign-in.
+        if not any(signed_in(key, other) for other in SITES):
+            forget(key)  # Don't keep a half-finished sign-in.
         raise
-    (profile / "signed-in").touch()
+    _mark(key, site).touch()
 
 
 def saved() -> list[dict]:
     """Every browser that Quickslop still keeps a profile for, even if it's no longer on this PC."""
-    return [{"id": key, "name": name} for key, name in KNOWN.values() if (PROFILES / key).is_dir()]
+    return [
+        {"id": key, "name": name, "sites": [about[0] for site, about in SITES.items() if signed_in(key, site)]}
+        for key, name in KNOWN.values() if (PROFILES / key).is_dir()
+    ]  # fmt: skip
 
 
 def forget(key: str) -> None:
-    """Delete Quickslop's own profile for this browser, and the sign-in with it."""
+    """Delete Quickslop's own profile for this browser, and every sign-in with it."""
     name = {known: name for known, name in KNOWN.values()}.get(key)
     if not name:
         raise MediaError("That sign-in isn't one of Quickslop's.")
     profile = PROFILES / key
-    (profile / "signed-in").unlink(missing_ok=True)
+    for site in SITES:
+        _mark(key, site).unlink(missing_ok=True)
     for _ in range(15):  # A browser that has just closed holds on to its files for a moment.
         shutil.rmtree(profile, ignore_errors=True)
         if not profile.exists():
@@ -120,10 +136,10 @@ def forget(key: str) -> None:
     raise MediaError(f"Couldn't delete all of the {name} sign-in. Close its sign-in window, then try again.")
 
 
-def save_cookies(key: str, target: Path) -> None:
-    """Write the YouTube cookies where yt-dlp can read them. Whoever calls this deletes the file."""
+def save_cookies(key: str, site: str, target: Path) -> None:
+    """Write one site's cookies where yt-dlp can read them. Whoever calls this deletes the file."""
     lines = ["# Netscape HTTP Cookie File"]
-    for cookie in _cookies(key):
+    for cookie in _cookies(key, site):
         domain = cookie["domain"]
         http_only = "#HttpOnly_" if cookie.get("httpOnly") else ""
         yes = lambda value: "TRUE" if value else "FALSE"  # noqa: E731
@@ -134,9 +150,14 @@ def save_cookies(key: str, target: Path) -> None:
     target.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def _cookies(key: str) -> list[dict]:
+def belongs(host: str, places: tuple[str, ...]) -> bool:
+    host = host.lower().lstrip(".")
+    return any(host == place or host.endswith(f".{place}") for place in places)
+
+
+def _cookies(key: str, site: str) -> list[dict]:
     found = _ask(key, "Storage.getCookies").get("cookies", [])
-    return [c for c in found if c["domain"].lstrip(".") == "youtube.com" or c["domain"].endswith(".youtube.com")]
+    return [cookie for cookie in found if belongs(cookie["domain"], SITES[site][2])]
 
 
 def _ask(key: str, method: str, details: dict | None = None) -> dict:

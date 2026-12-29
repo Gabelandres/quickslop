@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import app  # noqa: E402
+import gifs  # noqa: E402
 import links  # noqa: E402
 import media  # noqa: E402
 from media import Settings, Source  # noqa: E402
@@ -130,6 +131,33 @@ class Text(unittest.TestCase):
         self.assertEqual(app.safe_name('Ace? "1v5" <clutch> a/b\\c:'), "Ace 1v5 clutch a b c")
         self.assertEqual(app.safe_name("..."), "clip")
         self.assertEqual(app.safe_name("CON"), "CON clip")
+
+
+class Mislabelled(unittest.TestCase):
+    """Videos whose colour label means nothing, as some on X have. ffmpeg refuses them as they are, though newer ones only refuse AV1."""
+
+    def test_every_way_of_reading_one(self):
+        kinds = {"h264": ("libx264", "h264_metadata"), "hevc": ("libx265", "hevc_metadata"), "av1": ("libsvtav1", "av1_metadata")}
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder, ThreadPoolExecutor() as pool:
+            list(pool.map(lambda item: self.check(Path(folder), item[0], *item[1]), kinds.items()))
+
+    def check(self, folder, kind, encoder, label):
+        plain, wrong = folder / f"{kind} plain.mp4", folder / f"{kind}.mp4"
+        make = [media.FFMPEG, "-v", "error"]
+        subprocess.run([*make, "-f", "lavfi", "-i", "testsrc2=s=320x240:r=15:d=2", "-f", "lavfi", "-i", "sine=d=2", "-pix_fmt", "yuv420p",
+                        "-c:v", encoder, plain], check=True, capture_output=True)  # fmt: skip
+        subprocess.run([*make, "-i", plain, "-c", "copy", "-bsf:v", f"{label}=matrix_coefficients=3", wrong], check=True)
+        source, runner, quiet = media.probe(str(wrong)), media.Runner(), lambda *a: None
+        self.assertEqual((source.vcodec, media.probe(str(plain)).mend), (kind, ""))
+        self.assertGreater(len(media.thumbnail(source, 1)), 500)
+        media.measure(source)
+        settings = Settings(limit_mb=1, height=120)
+        clip, preview, gif = folder / f"{kind} clip.mp4", folder / f"{kind} preview.mp4", folder / f"{kind}.gif"
+        media.export(source, media.plan(source, 0, 1.5, settings), settings, clip, runner, quiet)
+        media.make_preview(source, preview, runner, quiet)
+        gifs.make(str(wrong), source, gifs.Recipe(parts=(gifs.Part(0, 1, 1),), size=160), gif, runner, quiet)
+        for made in (clip, preview, gif):
+            self.assertGreater(media.probe(str(made)).duration, 0.9, made.name)
 
 
 class Encoding(unittest.TestCase):

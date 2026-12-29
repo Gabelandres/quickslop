@@ -271,7 +271,7 @@ def _decode(source: media.Source, recipe: Recipe, size: tuple[int, int], folder:
     for index, part in enumerate(recipe.parts):
         raw = folder / f"part{index}.rgb"
         seconds = (part.end - part.start) / part.speed
-        args = ["-ss", f"{part.start:.3f}", "-t", f"{part.end - part.start:.3f}", "-i", source.path, "-map", "0:v:0"]
+        args = ["-ss", f"{part.start:.3f}", "-t", f"{part.end - part.start:.3f}", *media.reading(source), "-map", "0:v:0"]
         args += ["-vf", f"setpts=(PTS-STARTPTS)/{part.speed},{look}", "-pix_fmt", "rgb24", "-f", "rawvideo", str(raw)]
         media._run_ffmpeg(runner, args, seconds, lambda f, i=index: on_progress((i + f) / len(recipe.parts)))
         count = raw.stat().st_size // frame_bytes

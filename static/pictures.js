@@ -96,8 +96,8 @@ $("convert").onclick = async () => {
 function drawPictures() {
   const all = state.pictures || [];
   const open = tab === "images";
-  $("picturesStart").hidden = !open || all.length > 0;
-  $("pictures").hidden = !open || !all.length;
+  $("picturesStart").hidden = !open || (all.length > 0 && !goingBack);
+  $("pictures").hidden = !open || !all.length || goingBack;
   for (const button of document.querySelectorAll("[data-add-pictures]")) button.disabled = Boolean(state.job);
   if (!open || !all.length) { if (!all.length) picked = shownPreview = ""; return; }
 

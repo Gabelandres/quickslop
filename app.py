@@ -1,4 +1,4 @@
-"""Quickslop: fit replays under Discord's upload limit, and convert pictures.
+"""Quickslop: fit videos under Discord's upload limit, make GIFs, and convert pictures.
 
 Runs a small server that only this computer can reach, and opens it in its own
 window. It stops by itself a little after that window is closed.
@@ -32,7 +32,6 @@ from media import NO_WINDOW, Cancelled, MediaError, Runner, Settings
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
 CACHE = Path(os.environ.get("QUICKSLOP_CACHE") or ROOT / "cache")
-SETTINGS = Path(os.environ.get("QUICKSLOP_SETTINGS") or ROOT / "settings.json")
 PORT = int(os.environ.get("QUICKSLOP_PORT") or 47830)
 ASK_FOR_SECTION = 20 * 60  # Links longer than this ask which part to download.
 MOVING_TYPES = {".gif": "image/gif", ".webp": "image/webp", ".png": "image/png", ".apng": "image/png", ".avif": "image/avif"}
@@ -115,6 +114,8 @@ class App:
         self.measured = False
         self.preview = ""  # Path of the file the window plays.
         self.link: dict | None = None  # A long link, waiting for a section.
+        self.post: dict | None = None  # A post with several things in it, waiting for a choice.
+        self.shown = 0  # Goes up when the window should turn to the Images tab.
         self.job: dict | None = None
         self.runner: Runner | None = None
         self.error: dict | None = None
@@ -129,19 +130,21 @@ class App:
         self.pictures: list[dict] = []  # Each has an id, a picture, and maybe a result or an error.
         self.ai_turn = threading.Lock()
         self.ai_asked = 0
-        try:
-            self.cookies = json.loads(SETTINGS.read_text(encoding="utf-8")).get("sign_in")
-        except (OSError, ValueError):
-            self.cookies = None
-
+        # Never remembered, so that nobody's account is used without them choosing it that day.
+        self.sign_ins: dict[str, dict] = {}  # Site: which sign-in to use for it.
         self.browsers = [{"id": key, "name": browser["name"]} for key, browser in browsers.installed().items()]
 
     # ---- state
 
-    def _show_sign_in(self) -> str:
-        """Which choice is in use: a browser's id, file, or nothing."""
-        chosen = self.cookies or {}
-        return chosen.get("browser") or chosen.get("window") or ("file" if chosen.get("file") else "")
+    def _show_sign_ins(self) -> dict[str, str]:
+        """Which choice is in use for each site: a browser's id, or file."""
+        return {site: c.get("browser") or c.get("window") or "file" for site, c in self.sign_ins.items()}
+
+    def _show_post(self) -> dict | None:
+        if not self.post:
+            return None
+        items = [{k: item.get(k) for k in ("kind", "width", "height", "duration")} for item in self.post["items"]]
+        return {"id": self.post["id"], "title": self.post["title"], "items": items}
 
     def snapshot(self) -> dict:
         source = None
@@ -157,10 +160,12 @@ class App:
             "version": self.version,
             "source": source,
             "link": link,
+            "post": self._show_post(),
+            "shown": self.shown,
             "job": self.job,
             "error": self.error,
             "results": results,
-            "signIn": self._show_sign_in(),
+            "signIns": self._show_sign_ins(),
             "browsers": self.browsers,
             "savedSignIns": browsers.saved(),
             "still": still,
@@ -233,30 +238,98 @@ class App:
             source.busy = busy
             self.touch(measured=True)
 
-    def open_text(self, text: str) -> None:
+    def open_text(self, text: str, place: str = "video") -> None:
+        """Open a link, or a file on this PC, in the tab it was given to: video, gif or images."""
         text = text.strip().strip('"')
         if links.is_link(text):
-            self.begin("lookup", "Finding the video", lambda runner: self._look_up(text, runner))
+            self.begin("lookup", "Opening the link", lambda runner: self._open_link(text, place, runner))
         elif not text:
-            raise MediaError("Paste a YouTube link first.")
-        elif Path(text).is_file():
-            self.begin("open", "Opening", lambda runner: self.load(str(Path(text))))
-        else:
+            raise MediaError("Paste a link first.")
+        elif not Path(text).is_file():
             raise MediaError("That isn't a link or a file on this PC. Links start with https://")
+        elif place == "images":
+            self.open_pictures([text])
+        elif place == "gif":
+            self.open_for_gif(text, Path(text).name)
+        else:
+            self.begin("open", "Opening", lambda runner: self.load(str(Path(text))))
 
-    def _look_up(self, url: str, runner: Runner) -> None:
-        link = links.look_up(url, CACHE, self.cookies, runner)
+    def _open_link(self, url: str, place: str, runner: Runner) -> None:
+        site = links.site_of(url)
+        self.touch(post=None, link=None)
+        if links.is_picture(url) or (place == "images" and not site):
+            return self._get_pictures([{"url": url}], Path(unquote(urlparse(url).path)).stem, place, runner)
+        if place == "images" and site == "youtube":
+            raise MediaError("That's a video. Open it in the Video or GIF tab.")
+        if site not in ("x", "reddit"):
+            return self._get_video(links.look_up(url, CACHE, self.sign_ins.get(site), runner), runner)
+
+        post = links.read_post(url, site, self.sign_ins.get(site), runner) | {"id": uuid.uuid4().hex[:12], "url": url}
+        items, pick = post["items"], post.get("pick")
+        pictures = [item for item in items if "url" in item]
+        if place == "images" and not pictures:
+            raise MediaError("That post has a video, not pictures. Open it in the Video or GIF tab.")
+        if place == "images" or (place == "video" and len(pictures) == len(items)):
+            return self._get_pictures(pictures, post["title"], "images", runner)
+        if pick is None and len(items) > 1:
+            return self.touch(post=post)
+        self._open_item(post, pick or 0, place, runner)
+
+    def _open_item(self, post: dict, number: int, place: str, runner: Runner) -> None:
+        item, title = post["items"][number], post["title"]
+        if len(post["items"]) > 1:
+            title = f"{title[:50].strip()} {number + 1}"
+        if "url" in item:
+            return self._get_pictures([item], title, "gif" if place == "gif" else "images", runner)
+        file = CACHE / "link.info.json"
+        file.write_text(json.dumps(item["info"]), encoding="utf-8")
+        link = {"url": post["url"], "title": title, "duration": float(item["duration"] or 0), "start": 0.0}
+        self._get_video(link | {"info_file": str(file)}, runner)
+
+    def choose_from_post(self, number: int | None, place: str) -> None:
+        """Open one thing from the post on show, or with no number, all its pictures."""
+        post = self.post
+        if not post or (number is not None and not 0 <= number < len(post["items"])):
+            raise MediaError("Paste the link again.")
+        if number is None:
+            pictures = [item for item in post["items"] if "url" in item]
+            self.begin("lookup", "Getting the pictures", lambda runner: self._get_pictures(pictures, post["title"], "images", runner))
+        else:
+            self.begin("lookup", "Opening", lambda runner: self._open_item(post, number, place, runner))
+
+    def _get_video(self, link: dict, runner: Runner) -> None:
         if link["duration"] > ASK_FOR_SECTION:
-            self.touch(link=link)
-            return
+            return self.touch(link=link)
         self._download(link, None, runner)
 
     def _download(self, link: dict, section, runner: Runner) -> None:
         self.progress(None, "Downloading")
-        path = links.download(
-            link, section, CACHE, uuid.uuid4().hex[:12], self.cookies, runner, self.progress
-        )
+        cookies = self.sign_ins.get(links.site_of(link["url"]))
+        path = links.download(link, section, CACHE, uuid.uuid4().hex[:12], cookies, runner, self.progress)
         self.load(path, link["title"])
+
+    def _get_pictures(self, items: list[dict], title: str, place: str, runner: Runner) -> None:
+        """Pictures from the web, for the Images tab, or one for the GIF tab."""
+        picture_tools()
+        failed = []
+        for index, item in enumerate(items):
+            many = len(items) > 1
+            self.progress(index / len(items) if many else None, "Getting the pictures" if many else "Getting the picture")
+            path = None
+            try:
+                path = links.fetch_picture(item["url"], CACHE / "pictures", runner)
+                name = (f"{title[:50].strip()} {index + 1}" if many else title or "picture") + path.suffix
+                if place == "gif":
+                    return self._use_for_gif(str(path), name, runner)
+                self.add_picture(str(path), name)
+            except MediaError as problem:
+                if path:
+                    path.unlink(missing_ok=True)
+                failed.append(str(problem))
+        if len(failed) < len(items):
+            self.touch(shown=self.shown + 1)
+        if failed:
+            raise MediaError(failed[0] + (f" {len(failed)} of {len(items)} didn't open." if len(items) > 1 else ""))
 
     def download_section(self, start: float | None, end: float | None) -> None:
         link = self.link
@@ -421,18 +494,18 @@ class App:
         if Path(name).suffix.lower() not in tools.readable():
             return self.begin("open", "Opening", lambda runner: self.load(path, Path(name).stem))
 
-        def work(runner: Runner) -> None:
-            picture = tools.look(path, name)
-            if picture.moves:
-                import gifs
+        self.begin("open", "Opening", lambda runner: self._use_for_gif(path, name, runner))
 
-                target = CACHE / f"{uuid.uuid4().hex[:12]}.mp4"
-                gifs.as_video(path, target, runner)
-                return self.load(str(target), Path(name).stem)
-            shown = {"id": uuid.uuid4().hex[:12], "path": path, "title": Path(name).stem}
-            self.touch(still=shown | {"width": picture.width, "height": picture.height}, link=None)
+    def _use_for_gif(self, path: str, name: str, runner: Runner) -> None:
+        picture = picture_tools().look(path, name)
+        if picture.moves:
+            import gifs
 
-        self.begin("open", "Opening", work)
+            target = CACHE / f"{uuid.uuid4().hex[:12]}.mp4"
+            gifs.as_video(path, target, runner)
+            return self.load(str(target), Path(name).stem)
+        shown = {"id": uuid.uuid4().hex[:12], "path": path, "title": Path(name).stem}
+        self.touch(still=shown | {"width": picture.width, "height": picture.height}, link=None)
 
     def _gif_from(self, data: dict):
         import gifs
@@ -530,29 +603,30 @@ class App:
         if done.returncode:
             raise MediaError("Windows wouldn't copy the file. Use Show in folder and drag it in.")
 
-    def set_sign_in(self, choice: dict | None) -> None:
-        SETTINGS.write_text(json.dumps({"sign_in": choice}, indent=2), encoding="utf-8")
-        self.touch(cookies=choice, error=None)
+    def set_sign_in(self, site: str, choice: dict | None) -> None:
+        others = {key: value for key, value in self.sign_ins.items() if key != site}
+        self.touch(sign_ins=others | ({site: choice} if choice else {}), error=None)
 
-    def sign_in(self, how: str, link: str) -> None:
-        """Use a browser's YouTube sign-in, then carry on with the link that was waiting for it, if any."""
-        if how == "firefox" or browsers.signed_in(how):
-            self.set_sign_in({"browser": how} if how == "firefox" else {"window": how})
+    def sign_in(self, how: str, site: str, link: str = "", place: str = "video") -> None:
+        """Use a browser's sign-in for one site, then carry on with the link that was waiting for it, if any."""
+        if how == "firefox" or browsers.signed_in(how, site):
+            self.set_sign_in(site, {"browser": how} if how == "firefox" else {"window": how})
             if link:
-                self.open_text(link)
+                self.open_text(link, place)
             return
         name = next((b["name"] for b in self.browsers if b["id"] == how), None)
         if not name:
             raise MediaError("That browser isn't on this PC. Choose another one.")
 
         def work(runner: Runner) -> None:
-            browsers.sign_in(how, runner)
-            self.set_sign_in({"window": how})
+            browsers.sign_in(how, site, runner)
+            self.set_sign_in(site, {"window": how})
             if link:
-                self.progress(None, "Finding the video")
-                self._look_up(link, runner)
+                self.progress(None, "Opening the link")
+                self._open_link(link, place, runner)
 
-        self.begin("sign-in", f"Sign in to YouTube in the {name} window, then close that window", work)
+        where = browsers.SITES[site][0]
+        self.begin("sign-in", f"Sign in to {where} in the {name} window, then close that window", work)
 
     def delete_sign_in(self, key: str) -> None:
         if self.job:
@@ -560,12 +634,18 @@ class App:
         try:
             browsers.forget(key)
         finally:
-            if (self.cookies or {}).get("window") == key:
-                self.set_sign_in(None)
-            self.touch()
+            self.touch(sign_ins={site: chosen for site, chosen in self.sign_ins.items() if chosen.get("window") != key})
 
 
 app = App()
+
+
+def read_place(data: dict) -> str:
+    """Which tab asked."""
+    place = str(data.get("place") or "video")
+    if place not in ("video", "gif", "images"):
+        raise ValueError("place")
+    return place
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -684,6 +764,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply([{"id": key, "name": value[0]} for key, value in gifs.OPENINGS.items()])
         if parts[0] == "picture" and len(parts) == 3:
             return self.show_picture(parts[1], parts[2], {k: v[0] for k, v in parse_qs(url.query).items()})
+        if parts[0] == "post" and len(parts) == 3 and app.post and parts[1] == app.post["id"]:
+            with app.thumb_slots:
+                found = links.glimpse(app.post["items"][min(int(parts[2]), len(app.post["items"]) - 1)].get("thumb") or "")
+            if not found:
+                return self.refuse(404, "No picture of it.")
+            self.send_response(200)
+            self.send_header("Content-Type", found[0])
+            self.send_header("Content-Length", str(len(found[1])))
+            self.send_header("Cache-Control", "private, max-age=3600")
+            self.end_headers()
+            self.wfile.write(found[1])
+            return
         if parts[0] == "thumb" and len(parts) == 3 and parts[1] == app.source_id and app.source:
             with app.thumb_slots:
                 try:
@@ -786,7 +878,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/export":
             return app.export(float(data["start"]), float(data["end"]), read_settings(data))
         if path == "/api/open":
-            return app.open_text(str(data["text"]))
+            return app.open_text(str(data["text"]), read_place(data))
+        if path == "/api/post/open":
+            return app.choose_from_post(None if data.get("pictures") else int(data["number"]), read_place(data))
         if path == "/api/browse":
             chosen = app.choose_files("Choose a video", f"Videos|{VIDEO_TYPES}")
             return app.open_text(chosen[0]) if chosen else None
@@ -808,26 +902,23 @@ class Handler(BaseHTTPRequestHandler):
             target = app.result(data["id"])["path"]
             return desktop.show_in_folder(target)
         if path == "/api/sign-in":
-            how, link = str(data.get("how") or ""), str(data.get("link") or "")
+            how, link, site = str(data.get("how") or ""), str(data.get("link") or ""), str(data.get("site") or "")
             link = link if links.is_link(link) else ""
+            if site not in browsers.SITES:
+                raise ValueError("site")
             if how == "file":
                 chosen = app.choose_files("Choose your cookies.txt", "Cookies file|*.txt")
                 if chosen:
-                    app.set_sign_in({"file": chosen[0]})
-                    return app.open_text(link) if link else None
+                    app.set_sign_in(site, {"file": chosen[0]})
+                    return app.open_text(link, read_place(data)) if link else None
                 return app.touch()  # Puts the list back on the choice still in use.
-            return app.sign_in(how, link) if how else app.set_sign_in(None)
+            return app.sign_in(how, site, link, read_place(data)) if how else app.set_sign_in(site, None)
         if path == "/api/delete-sign-in":
             return app.delete_sign_in(str(data.get("browser") or ""))
         if path == "/api/gif/browse":
             kinds = " ".join(f"*{ext}" for ext in picture_tools().readable())
             chosen = app.choose_files("Choose a video or picture", f"Videos and pictures|{VIDEO_TYPES} {kinds}")
             return app.open_for_gif(chosen[0], Path(chosen[0]).name) if chosen else None
-        if path == "/api/gif/open":
-            text = str(data["text"]).strip().strip('"')
-            if Path(text).is_file() and not links.is_link(text):
-                return app.open_for_gif(text, Path(text).name)
-            return app.open_text(text)
         if path == "/api/gif/export":
             return app.make_gif(data)
         if path == "/api/gif/close-picture":

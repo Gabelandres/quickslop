@@ -124,6 +124,7 @@ class Source:
     audio_tracks: int
     container: str
     busy: float = 1.0  # Bits this footage needs, against typical gameplay. See measure().
+    mend: str = ""  # Corrects a colour label that ffmpeg refuses to read. See reading().
 
 
 def _rate(text: str | None) -> float:
@@ -132,6 +133,17 @@ def _rate(text: str | None) -> float:
         return float(top) / float(bottom or 1)
     except (ValueError, ZeroDivisionError):
         return 0.0
+
+
+# Some videos, a few on X among them, say their colours are "reserved", which means nothing, and ffmpeg
+# won't touch them. Reading the label as "not stated" is enough.
+UNLABEL = "colour_primaries=2:transfer_characteristics=2:matrix_coefficients=2"
+MENDS = {"h264": f"h264_metadata={UNLABEL}", "hevc": f"hevc_metadata={UNLABEL}", "av1": f"av1_metadata={UNLABEL.replace('colour', 'color')}"}
+
+
+def reading(source: Source) -> list[str]:
+    """What tells ffmpeg to read this video. Everything that reads one goes through here."""
+    return [*(["-bsf:V", source.mend] if source.mend else []), "-i", source.path]
 
 
 def probe(path: str, title: str | None = None) -> Source:
@@ -186,6 +198,7 @@ def probe(path: str, title: str | None = None) -> Source:
         hdr=video.get("color_transfer") in ("smpte2084", "arib-std-b67"),
         audio_tracks=sum(s.get("codec_type") == "audio" for s in streams),
         container=fmt.get("format_name", ""),
+        mend=MENDS.get(video.get("codec_name"), "") if video.get("color_space") == "reserved" else "",
     )
 
 
@@ -230,7 +243,7 @@ def measure(source: Source) -> float:
     def sample(index: int) -> float:
         at = (index + 0.5) * source.duration / count - seconds / 2
         result = subprocess.run(
-            [FFMPEG, "-v", "error", "-ss", f"{at:.2f}", "-t", f"{seconds:.2f}", "-i", source.path]
+            [FFMPEG, "-v", "error", "-ss", f"{at:.2f}", "-t", f"{seconds:.2f}", *reading(source)]
             + ["-map", "0:v:0", "-vf", f"fps={fps},scale={width}:{height},format=yuv420p"]
             + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-g", "9999", "-threads", "4"]
             + ["-f", "framecrc", "pipe:1"],
@@ -464,7 +477,7 @@ def export(source: Source, chosen: dict, settings: Settings, target: Path, runne
         raise MediaError("ffmpeg wasn't found. Install ffmpeg, then start Quickslop again.")
 
     length = chosen["length"]
-    common = ["-ss", f"{chosen['start']:.3f}", "-t", f"{length:.3f}", "-i", source.path]
+    common = ["-ss", f"{chosen['start']:.3f}", "-t", f"{length:.3f}", *reading(source)]
     picture = ["-map", "0:v:0", "-vf", _picture_filters(source, chosen), "-c:v", "libx264"]
     picture += ["-preset", "slow", "-profile:v", "high"]
     if source.hdr:
@@ -508,7 +521,7 @@ def make_preview(source: Source, target: Path, runner: Runner, on_progress) -> N
     """A light H.264 copy, only for watching in the app when the original won't play there."""
     width, height = frame_size(source, 540)
     chosen = {"width": width, "height": height, "fps": min(30.0, source.fps)}
-    args = ["-i", source.path, "-map", "0:v:0", "-map", "0:a:0?", "-vf", _picture_filters(source, chosen)]
+    args = [*reading(source), "-map", "0:v:0", "-map", "0:a:0?", "-vf", _picture_filters(source, chosen)]
     args += ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-g", "30"]
     args += ["-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart", str(target)]
     _run_ffmpeg(runner, args, source.duration, on_progress)
@@ -516,7 +529,7 @@ def make_preview(source: Source, target: Path, runner: Runner, on_progress) -> N
 
 def thumbnail(source: Source, at: float) -> bytes:
     result = subprocess.run(
-        [FFMPEG, "-v", "error", "-ss", f"{at:.3f}", "-i", source.path, "-map", "0:v:0"]
+        [FFMPEG, "-v", "error", "-ss", f"{at:.3f}", *reading(source), "-map", "0:v:0"]
         + ["-frames:v", "1", "-vf", "scale=-2:120", "-q:v", "5", "-f", "mjpeg", "pipe:1"],
         capture_output=True,
         stdin=subprocess.DEVNULL,

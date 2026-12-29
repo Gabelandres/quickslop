@@ -10,8 +10,8 @@ Nothing to install. Your PC needs:
 | Free space | About 1.5 GB, more while working on long videos |
 | Browser | Microsoft Edge, which comes with Windows. Without it, Quickslop opens in your usual browser. |
 | Graphics card | Only for AI enlarging: one that supports Vulkan, with its normal driver. An NVIDIA or AMD card takes seconds. Graphics built into the processor can take minutes. |
-| Internet | Only for YouTube links and library updates |
-| YouTube sign-in | Only when YouTube asks for it. Works with Edge, Chrome, Firefox, Brave, Opera or Vivaldi. |
+| Internet | Only for links and library updates |
+| An account | For Reddit posts, and when YouTube or X asks for it. Works with Edge, Chrome, Firefox, Brave, Opera or Vivaldi. |
 
 ## With the source code
 

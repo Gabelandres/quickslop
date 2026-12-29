@@ -1,4 +1,4 @@
-"""YouTube links, by way of yt-dlp running as a separate process."""
+"""Links to videos, GIFs and pictures. yt-dlp does the finding, running as a separate process."""
 from __future__ import annotations
 
 import json
@@ -7,16 +7,27 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import browsers
 import media
-from media import MediaError, Runner
+from media import MB, Cancelled, MediaError, Runner
+from posts import AGENT, PICTURE
 
 LIB = Path(__file__).resolve().parent / "lib"
 SIGN_IN = "sign-in"  # Lets the app offer the sign-in choices next to the message.
+HOSTS = {  # The odd ones are what people use to make posts show up properly in Discord.
+    "youtube": ("youtube.com", "youtu.be", "youtube-nocookie.com"),
+    "x": ("x.com", "twitter.com", "fxtwitter.com", "vxtwitter.com", "fixupx.com", "fixvx.com"),
+    "reddit": ("reddit.com", "redd.it", "redditmedia.com", "rxddit.com", "vxreddit.com"),
+}
+ENDINGS = {"image/jpeg": ".jpg", "image/svg+xml": ".svg", "image/x-icon": ".ico", "image/vnd.microsoft.icon": ".ico"}
+MOST = 300 * MB  # For one picture.
 
 
 class LinkError(MediaError):
@@ -27,6 +38,19 @@ class LinkError(MediaError):
 
 def is_link(text: str) -> bool:
     return bool(re.match(r"https?://\S+$", text.strip(), re.I))
+
+
+def site_of(url: str) -> str:
+    """youtube, x, reddit, or nothing for anywhere else."""
+    host = urlparse(url.strip()).hostname or ""
+    return next((site for site, places in HOSTS.items() if browsers.belongs(host, places)), "")
+
+
+def is_picture(url: str) -> bool:
+    """Whether a link goes straight to a picture file, going by its looks."""
+    parts = urlparse(url.strip())
+    host = (parts.hostname or "").lower()
+    return bool(PICTURE.search(parts.path)) or host in ("i.redd.it", "preview.redd.it", "pbs.twimg.com")
 
 
 def start_time(url: str) -> float:
@@ -41,24 +65,31 @@ def start_time(url: str) -> float:
 
 
 @contextmanager
-def _command(cookies: dict | None):
-    """The start of a yt-dlp command. Cookies from a sign-in window only exist while it's in use."""
-    command = [sys.executable.replace("pythonw.exe", "python.exe"), "-m", "yt_dlp"]
-    command += ["--ignore-config", "--no-playlist", "--no-warnings", "--js-runtimes", "node"]
-    if cookies and cookies.get("file"):
-        command += ["--cookies", cookies["file"]]
-    elif cookies and cookies.get("browser"):
-        command += ["--cookies-from-browser", cookies["browser"]]
+def _sign_in(cookies: dict | None, site: str):
+    """Which sign-in to use, as posts.py takes it. Cookies from a sign-in window only exist while in use."""
     if not (cookies and cookies.get("window")):
-        yield command
+        yield dict(cookies or {})
         return
     with tempfile.TemporaryDirectory(prefix="quickslop-") as folder:
         jar = Path(folder) / "cookies.txt"
         try:
-            browsers.save_cookies(cookies["window"], jar)
+            browsers.save_cookies(cookies["window"], site, jar)
         except MediaError as problem:
             raise LinkError(str(problem), SIGN_IN) from None
-        yield [*command, "--cookies", str(jar)]
+        yield {"file": str(jar)}
+
+
+@contextmanager
+def _command(cookies: dict | None, site: str):
+    """The start of a yt-dlp command."""
+    command = [sys.executable.replace("pythonw.exe", "python.exe"), "-m", "yt_dlp"]
+    command += ["--ignore-config", "--no-playlist", "--no-warnings", "--js-runtimes", "node"]
+    with _sign_in(cookies, site) as chosen:
+        if chosen.get("file"):
+            command += ["--cookies", chosen["file"]]
+        elif chosen.get("browser"):
+            command += ["--cookies-from-browser", chosen["browser"]]
+        yield command
 
 
 def _environment() -> dict:
@@ -69,16 +100,29 @@ def _environment() -> dict:
     return env
 
 
-def _explain(output: str, cookies: dict | None = None) -> LinkError:
+def _refused(site: str, cookies: dict | None) -> LinkError:
+    """The site wants an account, or a different one."""
+    if not site:
+        return LinkError("That site wants you to be signed in, and Quickslop can only do that for YouTube, X and Reddit.")
+    name, thing = browsers.SITES[site][0], "video" if site == "youtube" else "post"
+    if not cookies:
+        return LinkError(f"{name} wants you to be signed in for this {thing}. Choose a browser under the link.", SIGN_IN)
+    if cookies.get("browser"):
+        return LinkError(f"{name} didn't accept that. Sign in to {name} in Firefox, then try again, or choose another browser.", SIGN_IN)
+    if cookies.get("window"):
+        return LinkError(f"{name} didn't accept that sign-in. Delete it under Saved sign-ins, then choose a browser again.", SIGN_IN)
+    return LinkError(f"{name} didn't accept that cookies.txt file. Export it again while you're signed in to {name}.", SIGN_IN)
+
+
+WANTS_ACCOUNT = ("not a bot", "confirm your age", "sign in", "login required", "authentication", "not authorized", "logged in", "log in")
+
+
+def _explain(output: str, cookies: dict | None = None, site: str = "") -> LinkError:
     errors = [line for line in output.splitlines() if line.startswith("ERROR")]
     text = errors[-1] if errors else output.strip()[-300:]
     low = text.lower()
-    if "not a bot" in low or "confirm your age" in low or "sign in" in low or "login required" in low:
-        if cookies and cookies.get("browser"):
-            return LinkError("YouTube didn't accept that. Sign in to YouTube in Firefox, then try again, or choose another browser.", SIGN_IN)
-        if cookies:
-            return LinkError("YouTube didn't accept that sign-in. Delete it under Saved sign-ins, then choose a browser again.", SIGN_IN)
-        return LinkError("YouTube wants you to be signed in for this video. Choose a browser under the link.", SIGN_IN)
+    if any(words in low for words in WANTS_ACCOUNT):
+        return _refused(site, cookies)
     if "could not copy" in low or "decrypt" in low or "cookies database" in low or "cookies file" in low:
         return LinkError("Couldn't read that sign-in. Choose another browser, or export the file again.", SIGN_IN)
     if "private video" in low:
@@ -95,9 +139,85 @@ def _explain(output: str, cookies: dict | None = None) -> LinkError:
     return LinkError(f"The download failed: {clean[:240] or 'no reason given'}")
 
 
+def read_post(url: str, site: str, cookies: dict | None, runner: Runner) -> dict:
+    """What's in an X or Reddit post: its title, and its videos, GIFs and pictures in order."""
+    with _sign_in(cookies, site) as chosen:
+        request = json.dumps({"site": site, "url": url, **chosen})
+        python = sys.executable.replace("pythonw.exe", "python.exe")
+        proc = runner.start(
+            [python, "-B", str(Path(__file__).with_name("posts.py")), request],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=_environment(),
+        )
+        out, err = proc.communicate()
+        runner.done(proc)
+    try:
+        post = json.loads(out)
+    except json.JSONDecodeError:
+        raise _explain(err, cookies, site) from None
+    name = browsers.SITES[site][0]
+    why = post.get("why")
+    if why == "sign-in" or (why == "gone" and not cookies):
+        problem = _refused(site, cookies)
+        if why == "gone":
+            problem = LinkError(f"{name} won't show that post to someone who's signed out. It may be deleted or age-restricted.", SIGN_IN)
+        raise problem
+    if why == "gone":
+        raise LinkError("That post isn't available. It may be deleted or private.")
+    if why == "empty":
+        raise LinkError("There's no video, GIF or picture in that post.")
+    if "error" in post:
+        raise _explain(post["error"], cookies, site)
+    return post
+
+
+def fetch_picture(url: str, folder: Path, runner: Runner) -> Path:
+    """Save a picture from the web."""
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / uuid.uuid4().hex[:12]
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": AGENT}), timeout=20) as answer:
+            kind = answer.headers.get_content_type()
+            if not kind.startswith("image/") and not (kind == "application/octet-stream" and is_picture(url)):
+                raise LinkError("That link doesn't lead to a picture. For a video, use the Video or GIF tab.")
+            ending = PICTURE.search(urlparse(url).path)
+            target = target.with_suffix(ending.group(0).lower() if ending else ENDINGS.get(kind, f".{kind[6:]}"))
+            size = 0
+            with target.open("wb") as file:
+                while chunk := answer.read(1 << 18):
+                    if runner.cancelled:
+                        raise Cancelled()
+                    size += len(chunk)
+                    if size > MOST:
+                        raise LinkError(f"That picture is over {MOST // MB} MB.")
+                    file.write(chunk)
+        return target
+    except urllib.error.HTTPError as problem:
+        gone = problem.code in (404, 410)
+        raise LinkError("That picture isn't there any more." if gone else f"That site wouldn't hand over the picture ({problem.code}).") from None
+    except (OSError, ValueError):
+        target.unlink(missing_ok=True)
+        raise LinkError("Couldn't get that picture. Check your connection and try again.") from None
+    except (Cancelled, LinkError):
+        target.unlink(missing_ok=True)
+        raise
+
+
+def glimpse(url: str) -> tuple[str, bytes] | None:
+    """A small picture of something in a post, to choose by."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": AGENT}), timeout=10) as answer:
+            kind = answer.headers.get_content_type()
+            return (kind, answer.read(5 * MB)) if kind in ("image/jpeg", "image/png", "image/webp", "image/gif") else None
+    except (OSError, ValueError):
+        return None
+
+
 def look_up(url: str, folder: Path, cookies: dict | None, runner: Runner) -> dict:
     """Read a link's title and length, without downloading the video."""
-    with _command(cookies) as command:
+    site = site_of(url)
+    with _command(cookies, site) as command:
         proc = runner.start(
             [*command, "--dump-single-json", "--", url],
             stdout=subprocess.PIPE,
@@ -107,11 +227,11 @@ def look_up(url: str, folder: Path, cookies: dict | None, runner: Runner) -> dic
         out, err = proc.communicate()
         runner.done(proc)
     if proc.returncode:
-        raise _explain(err, cookies)
+        raise _explain(err, cookies, site)
     try:
         info = json.loads(out)
     except json.JSONDecodeError:
-        raise _explain(err) from None
+        raise _explain(err, cookies, site) from None
     if info.get("_type") == "playlist":
         raise LinkError("That's a playlist. Open one video in it and paste that link.")
     if info.get("is_live") or info.get("live_status") == "is_upcoming":
@@ -132,7 +252,8 @@ def download(link: dict, section: tuple[float, float] | None, folder: Path, name
     """Download a looked-up link, or only section (start, end) of it. Returns the file path."""
     options = [
         # H.264 first: it previews without converting, and is never HDR.
-        "-f", "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b",
+        # The last two are for videos without any sound, as GIFs on X are.
+        "-f", "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b/bv*[height<=1080]/bv*",
         "-S", "res:1080,fps,vcodec:h264,acodec:aac",
         "--merge-output-format", "mp4/mkv",
         "--no-quiet", "--newline", "--progress",  # --print would hide partial downloads' progress
@@ -144,10 +265,11 @@ def download(link: dict, section: tuple[float, float] | None, folder: Path, name
     if section:
         options += ["--download-sections", f"*{section[0]:.2f}-{section[1]:.2f}"]
     options += ["--load-info-json", link["info_file"]]
-    with _command(cookies) as command:
+    site = site_of(link["url"])
+    with _command(cookies, site) as command:
         saved, log = _follow([*command, *options], section, runner, on_progress)
     if not saved or not Path(saved).is_file():
-        raise _explain("\n".join(log[-40:]), cookies)
+        raise _explain("\n".join(log[-40:]), cookies, site)
     return saved
 
 

@@ -15,6 +15,10 @@ let lastLink = "";
 let localError = "";
 let tab = "video";       // Or "gif" (see gif.js) or "images" (see pictures.js).
 let shownStill = "";
+let shownPost = "";      // The post on show with several things to choose from.
+let shownError = "";
+let seenShown = null;    // How often the server has asked for the Images tab.
+let pictureCount = 0;
 
 // ---------------------------------------------------------------- helpers
 
@@ -87,7 +91,19 @@ function listen() {
 function draw() {
   const source = state.source;
   if (source && source.id !== shownSource) setUpSource(source);
+  if (state.shown !== seenShown) {
+    const turn = seenShown !== null;
+    seenShown = state.shown;
+    if (turn) { goingBack = false; openTab("images"); }  // Pictures from a link have arrived.
+  }
   if (state.link) goingBack = true;  // A long link is waiting to hear which part to get.
+  if (state.post && state.post.id !== shownPost) goingBack = true;
+  shownPost = state.post?.id || "";
+  if (state.error?.kind === "sign-in" && state.error.message !== shownError) goingBack = true;  // The choices are there.
+  shownError = state.error?.message || "";
+  const count = state.pictures?.length || 0;
+  if (tab === "images" && count > pictureCount) goingBack = false;
+  pictureCount = count;
   if (state.still && state.still.id !== shownStill) { shownStill = state.still.id; goingBack = false; }
   const subject = tab === "gif" ? state.still || source : source;
   const working = Boolean(subject) && !goingBack && tab !== "images";
@@ -95,11 +111,13 @@ function draw() {
   $("editor").hidden = !editing;
   $("gif").hidden = !working || tab !== "gif";
   $("start").hidden = working || tab === "images";
-  $("startTitle").textContent = tab === "gif" ? "Make a GIF from a video or picture" : "Fit a replay under 20\u00a0MB";
+  $("startTitle").textContent = tab === "gif" ? "Make a GIF from a video or picture" : "Fit a video under 20\u00a0MB";
   $("browse").textContent = tab === "gif" ? "Choose a video or picture" : "Choose a video on this PC";
   $("sourceName").textContent = working ? subject.title : "";
-  $("openAnother").hidden = !subject || tab === "images";
-  $("openAnother").textContent = goingBack ? "Go back" : "Open another";
+  $("openAnother").hidden = tab === "images" ? !count : !subject;
+  $("openAnother").textContent = goingBack ? "Go back" : tab === "images" ? "Add from a link" : "Open another";
+  const home = $(tab === "images" ? "picturesStart" : "start");
+  if ($("linkForm").parentElement !== home) home.querySelector("h1").after($("linkForm"));
   $("useVideo").hidden = !(tab === "gif" && state.still && source);
   if (!editing) document.body.dataset.tier = "sharp";
 
@@ -107,6 +125,7 @@ function draw() {
   drawSignIn();
   drawJob();
   drawLink();
+  drawPost();
   drawPictures();
   drawGif(working && tab === "gif");
   if (editing) {
@@ -122,15 +141,34 @@ function drawNotice() {
   $("noticeText").textContent = message;
 }
 
-const SIGN_IN_HINTS = {
-  "": "Only needed when YouTube asks for it.",
-  firefox: "Uses the YouTube account you're signed in to in Firefox.",
-  file: "That file works like a password, so don't share it.",
+const SITES = {  // Same places as in links.py.
+  youtube: ["YouTube", "youtube.com", "youtu.be", "youtube-nocookie.com"],
+  x: ["X", "x.com", "twitter.com", "fxtwitter.com", "vxtwitter.com", "fixupx.com", "fixvx.com"],
+  reddit: ["Reddit", "reddit.com", "redd.it", "redditmedia.com", "rxddit.com", "vxreddit.com"],
 };
+/** youtube, x or reddit, "" for anywhere else, or null when it isn't a link. */
+function siteOf(text) {
+  let host;
+  try { host = new URL(text.trim()).hostname.toLowerCase(); } catch { return null; }
+  const fits = ([, ...places]) => places.some((place) => host === place || host.endsWith(`.${place}`));
+  return Object.keys(SITES).find((site) => fits(SITES[site])) || "";
+}
+/** The site that the sign-in list is about. */
+function signInSite() {
+  if (state.error?.kind === "sign-in" && siteOf(lastLink)) return siteOf(lastLink);
+  return siteOf($("link").value) ?? "youtube";
+}
+function signInHint(site, how) {
+  const name = SITES[site][0];
+  if (!how) return site === "reddit" ? "Reddit asks for this on every post." : `Only needed when ${name} asks for it.`;
+  if (how === "firefox") return `Uses the ${name} account you're signed in to in Firefox, until you close Quickslop.`;
+  if (how === "file") return "Used until you close Quickslop. That file works like a password, so don't share it.";
+  return `Uses the ${name} account you signed in with in Quickslop's own window, until you close Quickslop.`;
+}
 function drawSavedSignIns() {
   const box = $("savedSignIns"), saved = state.savedSignIns || [];
   box.hidden = !saved.length;
-  box.querySelector("ul").replaceChildren(...saved.map(({ id, name }) => {
+  box.querySelector("ul").replaceChildren(...saved.map(({ id, name, sites }) => {
     const item = document.createElement("li"), button = document.createElement("button");
     button.type = "button";
     button.className = "quiet";
@@ -138,7 +176,7 @@ function drawSavedSignIns() {
     button.setAttribute("aria-label", `Delete the ${name} sign-in`);
     button.disabled = Boolean(state.job);
     button.onclick = () => { button.disabled = true; act("/api/delete-sign-in", { browser: id }); };
-    item.append(name, button);
+    item.append(sites.length ? `${name} (${sites.join(", ")})` : name, button);
     return item;
   }));
 }
@@ -147,12 +185,15 @@ function drawSignIn() {
   if (list.options.length !== browsers.length + 2) {
     list.replaceChildren(new Option("Nothing, stay signed out", ""), ...browsers.map((b) => new Option(b.name, b.id)), new Option("A cookies.txt file", "file"));
   }
-  if (state.job?.kind !== "sign-in") list.value = state.signIn;
+  const site = signInSite();
+  $("signIn").hidden = $("signInHint").hidden = !site;
+  if (!site) return drawSavedSignIns();
+  $("signInLabel").textContent = `Sign in to ${SITES[site][0]} with`;
+  if (state.job?.kind !== "sign-in") list.value = state.signIns[site] || "";
   list.disabled = Boolean(state.job);
   list.parentElement.classList.toggle("asked", state.error?.kind === "sign-in");
   drawSavedSignIns();
-  $("signInHint").textContent = SIGN_IN_HINTS[list.value]
-    ?? "Uses its own sign-in window, separate from your normal browsing. You only sign in once.";
+  $("signInHint").textContent = signInHint(site, list.value);
 }
 
 function drawJob() {
@@ -175,7 +216,7 @@ function drawJob() {
     if (known) meter.setAttribute("aria-valuenow", percent); else meter.removeAttribute("aria-valuenow");
     meter.firstElementChild.style.width = `${percent}%`;
   }
-  for (const control of document.querySelectorAll("#linkForm button, #browse, #sectionForm button")) {
+  for (const control of document.querySelectorAll("#linkForm button, #browse, #sectionForm button, #post button")) {
     control.disabled = Boolean(job);
   }
   if (editing) drawButtons();
@@ -192,6 +233,33 @@ function drawLink() {
   $("sectionStart").value = clock(link.start);
   $("sectionEnd").value = clock(Math.min(link.duration, link.start + 300));
 }
+
+/** A post with several things in it: choose what to open. */
+function drawPost() {
+  const post = state.post, box = $("post");
+  box.hidden = !post || tab === "images";
+  if (!post || box.dataset.id === post.id) return;
+  box.dataset.id = post.id;
+  const names = { video: "Video", gif: "GIF", picture: "Picture" };
+  const pictures = post.items.filter((item) => item.kind === "picture").length;
+  $("postTitle").textContent = post.title;
+  $("postText").textContent = `This post has ${post.items.length} things in it. Choose one to open.`;
+  $("postPictures").hidden = pictures < 2;
+  $("postItems").replaceChildren(...post.items.map((item, number) => {
+    const row = document.createElement("li"), button = document.createElement("button"), image = new Image(), text = document.createElement("span");
+    button.type = "button";
+    button.className = "quiet";
+    image.alt = "";
+    image.onerror = () => image.remove();
+    image.src = `/post/${post.id}/${number}`;
+    text.textContent = `${names[item.kind]} ${number + 1}` + (item.duration ? `, ${clock(item.duration)}` : "");
+    button.append(image, text);
+    button.onclick = () => act("/api/post/open", { number, place: tab });
+    row.append(button);
+    return row;
+  }));
+}
+$("postPictures").onclick = () => act("/api/post/open", { pictures: true, place: tab });
 
 // ---------------------------------------------------------------- editor
 
@@ -560,7 +628,7 @@ function follow() {
 video.addEventListener("play", () => { $("play").textContent = "Pause"; follow(); });
 video.addEventListener("pause", () => { $("play").textContent = "Play"; });
 video.addEventListener("seeked", drawPlayhead);
-video.addEventListener("click", togglePlay);
+video.addEventListener("click", chooseFile);
 $("play").onclick = () => { stopWatching(); togglePlay(); };
 $("mute").onclick = () => {
   video.muted = !video.muted;
@@ -749,17 +817,32 @@ function resultRow(result, about, watch) {
 // The start screen stays up until the new video is ready; setUpSource() then leaves it.
 function openText(text) {
   lastLink = text;
-  return act(tab === "gif" ? "/api/gif/open" : "/api/open", { text });
+  return act("/api/open", { text, place: tab });
+}
+/** The normal Windows file window. Closing it without choosing changes nothing. */
+async function chooseFile() {
+  if (state.job || $("browse").disabled) return;
+  $("browse").disabled = true;
+  await act(tab === "gif" ? "/api/gif/browse" : "/api/browse");
+  $("browse").disabled = Boolean(state.job);
+}
+/** Ask before something dropped or pasted takes the place of what's being worked on. */
+function mayReplace(name) {
+  const now = !$("editor").hidden ? state.source : !$("gif").hidden ? state.still || state.source : null;
+  if (!now) return Promise.resolve(true);
+  const box = $("replace");
+  if (box.open) return Promise.resolve(false);
+  $("replaceText").textContent = `“${name}” will replace “${now.title}”. The trim and settings you chose for it are lost. Anything you've already made stays.`;
+  box.returnValue = "";
+  box.showModal();
+  return new Promise((done) => box.addEventListener("close", () => done(box.returnValue === "yes"), { once: true }));
 }
 $("linkForm").addEventListener("submit", (event) => {
   event.preventDefault();
   openText($("link").value);
 });
-$("browse").onclick = async () => {
-  $("browse").disabled = true;
-  await act(tab === "gif" ? "/api/gif/browse" : "/api/browse");
-  $("browse").disabled = Boolean(state.job);
-};
+$("link").addEventListener("input", drawSignIn);
+$("browse").onclick = chooseFile;
 $("sectionForm").addEventListener("submit", (event) => {
   event.preventDefault();
   const start = readClock($("sectionStart").value), end = readClock($("sectionEnd").value);
@@ -779,9 +862,9 @@ $("openAnother").onclick = () => {
 };
 $("dismiss").onclick = () => act("/api/dismiss");
 $("signInWith").onchange = async () => {
-  // When YouTube has just asked for a sign-in, carry on with that link straight after.
+  // When a site has just asked for a sign-in, carry on with that link straight after.
   const link = state.error?.kind === "sign-in" ? lastLink : "";
-  if (!await act("/api/sign-in", { how: $("signInWith").value, link })) drawSignIn();
+  if (!await act("/api/sign-in", { how: $("signInWith").value, site: signInSite(), link, place: tab })) drawSignIn();
 };
 
 $("export").onclick = () => {
@@ -793,20 +876,12 @@ for (const control of document.querySelectorAll("#editor .settings input, #edito
   control.addEventListener("change", askForPlan);
 }
 
-// ---- dropping a file in
+// ---- dropping or pasting something in
 
-let dragDepth = 0;
-addEventListener("dragenter", (event) => { event.preventDefault(); dragDepth++; $("drop").hidden = false; });
-addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; $("drop").hidden = true; } });
-addEventListener("dragover", (event) => event.preventDefault());
-addEventListener("drop", async (event) => {
-  event.preventDefault();
-  dragDepth = 0;
-  $("drop").hidden = true;
-  const files = [...event.dataTransfer.files], file = files[0];
-  const text = event.dataTransfer.getData("text/uri-list") || event.dataTransfer.getData("text/plain");
-  if (!file) { if (text) openText(text.split("\n")[0]); return; }
+async function takeFiles(files) {
+  const file = files[0];
   if (tab === "images" || (tab === "video" && files.every(isPicture))) return addDropped(files);
+  if (!await mayReplace(file.name)) return;
   localError = "";
   try {
     const where = tab === "gif" && isPicture(file) ? "/api/pictures/upload?gif=1&name=" : "/api/upload?name=";
@@ -815,6 +890,34 @@ addEventListener("drop", async (event) => {
   } catch (problem) {
     if (!state.error) { localError = problem.message; drawNotice(); }
   }
+}
+async function takeText(text) {
+  if (!await mayReplace(text.length > 60 ? `${text.slice(0, 60)}…` : text)) return;
+  $("link").value = text;
+  openText(text);
+}
+addEventListener("paste", (event) => {
+  const text = event.clipboardData.getData("text/plain").trim();
+  const typing = event.target.closest?.("textarea, input:not([type=range], [type=checkbox], [type=radio])");
+  if ($("replace").open || (typing && text)) return;
+  // A copied picture arrives as "image.png", whatever it was called.
+  const files = [...event.clipboardData.files].map((file) => file.name === "image.png" ? new File([file], "Pasted image.png", { type: file.type }) : file);
+  if (!files.length && !/^https?:\/\/\S+$/i.test(text)) return;
+  event.preventDefault();
+  if (files.length) takeFiles(files); else takeText(text);
+});
+
+let dragDepth = 0;
+addEventListener("dragenter", (event) => { event.preventDefault(); dragDepth++; $("drop").hidden = false; });
+addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; $("drop").hidden = true; } });
+addEventListener("dragover", (event) => event.preventDefault());
+addEventListener("drop", (event) => {
+  event.preventDefault();
+  dragDepth = 0;
+  $("drop").hidden = true;
+  const files = [...event.dataTransfer.files];
+  const text = event.dataTransfer.getData("text/uri-list") || event.dataTransfer.getData("text/plain");
+  if (files.length) takeFiles(files); else if (text) takeText(text.split("\n")[0].trim());
 });
 
 let resizing = 0;

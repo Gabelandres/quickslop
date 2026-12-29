@@ -29,15 +29,15 @@
 </div>
 
 <main id="start" class="start">
-  <h1 id="startTitle">Fit a replay under 20&nbsp;MB</h1>
+  <h1 id="startTitle">Fit a video under 20&nbsp;MB</h1>
   <form id="linkForm" class="link-form">
-    <label for="link">YouTube link</label>
+    <label for="link">YouTube, X or Reddit link</label>
     <div class="link-row">
-      <input id="link" type="text" autocomplete="off" spellcheck="false" placeholder="https://www.youtube.com/watch?v=…">
-      <button class="main" type="submit">Get video</button>
+      <input id="link" type="text" autocomplete="off" spellcheck="false" placeholder="https://…">
+      <button class="main" type="submit">Open link</button>
     </div>
-    <div class="sign-in">
-      <label for="signInWith">Sign in to YouTube with</label>
+    <div class="sign-in" id="signIn">
+      <label for="signInWith" id="signInLabel">Sign in to YouTube with</label>
       <select id="signInWith"></select>
     </div>
     <p class="hint small" id="signInHint"></p>
@@ -48,8 +48,15 @@
   </form>
   <div class="file-row">
     <button class="quiet" id="browse">Choose a video on this PC</button>
-    <span>or drop one anywhere in this window</span>
+    <span>or drop or paste one anywhere in this window</span>
   </div>
+
+  <section class="post" id="post" aria-labelledby="postTitle" hidden>
+    <h2 id="postTitle"></h2>
+    <p id="postText"></p>
+    <ul id="postItems"></ul>
+    <button class="quiet" type="button" id="postPictures">Open all the pictures</button>
+  </section>
 
   <form id="sectionForm" class="section-form" hidden>
     <h2 id="sectionTitle"></h2>
@@ -66,7 +73,7 @@
 </main>
 
 <main id="editor" class="editor" hidden>
-  <section class="stage" aria-label="Video">
+  <section class="stage opens" aria-label="Video" data-hint="Click to open another video">
     <video id="video" preload="auto" playsinline></video>
     <div class="crop-frame" id="cropFrame" hidden>
       <div class="crop-box" id="cropBox" tabindex="0" role="group" aria-label="Part of the video to keep. Arrow keys move it, Shift and arrow keys resize it.">
@@ -157,7 +164,7 @@
 </main>
 
 <main id="gif" class="editor gif" hidden>
-  <section class="panes" id="panes">
+  <section class="panes opens" id="panes" data-hint="Click to open another video or picture">
     <figure class="stage" id="gifSource">
       <video id="gifVideo" preload="auto" playsinline></video>
       <figcaption class="tag">Video</figcaption>
@@ -249,7 +256,7 @@
   <h1>Convert, shrink or clean up images</h1>
   <div class="file-row">
     <button class="main" data-add-pictures>Choose images</button>
-    <span>or drop them anywhere in this window</span>
+    <span>or drop or paste them anywhere in this window</span>
   </div>
   <p class="hint">Opens JPG, PNG, WebP, GIF, AVIF, iPhone HEIC, SVG, TIFF, PSD, camera raw files and more.</p>
   <div class="job" data-job hidden></div>
@@ -314,6 +321,17 @@
 </main>
 
 <div class="drop" id="drop" hidden><p>Drop to open</p></div>
+
+<dialog id="replace" aria-labelledby="replaceTitle">
+  <form method="dialog">
+    <h2 id="replaceTitle">Open this instead?</h2>
+    <p id="replaceText"></p>
+    <div class="choices">
+      <button class="main" value="yes">Open it</button>
+      <button class="quiet" value="no">Keep the current one</button>
+    </div>
+  </form>
+</dialog>
 
 <script src="/static/app.js"></script>
 <script src="/static/pictures.js"></script>

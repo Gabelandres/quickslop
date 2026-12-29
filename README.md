@@ -1,10 +1,27 @@
 # Quickslop
 
-A Windows app that gets clips, images and GIFs ready for Discord: small enough to send, and still good to look at. Everything runs on your PC. Nothing is uploaded.
+An all-in-one quick media editor for Windows. Open videos, GIFs and images from your PC or from a YouTube, X or Reddit link, and get them ready for Discord: small enough to send, and still good to look at. Editing happens on your PC, and nothing is uploaded.
 
-- **Video:** fits a replay or YouTube video under 20 MB, or any limit you type. Trim, crop, resize, and see how good it will look before you make it.
-- **GIF:** loops the parts you choose at the speeds you choose, with a white caption bar and meme openings. Works with pictures too.
-- **Images:** converts between nearly all formats, fits them under a size limit, cleans them up, and enlarges them with AI.
+**Links**
+- YouTube videos, and videos, GIFs and images from X and Reddit
+- Posts with several things in them show previews to choose from
+- Reddit posts need you to be signed in to Reddit; YouTube and X rarely ask
+
+**Video**
+- Fits a video under 20 MB, or any limit you type, and shows how good it will look before you make it
+- Trim, crop, and change the resolution or exact size
+
+**GIF**
+- Loops the parts you choose, each at its own speed, forwards or backwards
+- White caption bar at the top or bottom, and meme openings
+- Turns pictures into GIFs too
+
+**Images**
+- Converts between nearly all formats, many at once
+- Fits them under a size limit
+- Cleans up noise, colour and softness, and enlarges with AI
+
+You can drop or paste (Ctrl+V) files, copied images and links straight into the window.
 
 ## Get it
 
@@ -19,13 +36,15 @@ Unzip into a normal folder such as Documents, not Program Files. Windows may war
 
 ## Video
 
-1. Paste a YouTube link, choose a video, or drop one onto the window.
+1. Paste a link, choose a video, or drop one onto the window.
 2. Trim it if you want. The coloured bands under the timeline show how long the clip can be at each quality; click one to trim to it.
 3. Change the settings if you want:
    - **Size limit** starts at 20 MB. **Custom** takes any number up to 4000.
    - **Resolution** picks itself. Choose one, or **Custom size** for an exact width and height.
    - **Crop** puts a box on the video. Drag it, or its edges, over the part to keep.
 4. Press **Make the clip**, then **Copy**, and paste it into a Discord chat with Ctrl+V.
+
+To open another video, click the one that's open, or drop or paste a new one. Quickslop asks before a dropped or pasted one replaces it.
 
 Shortcuts: Space plays, I and O set the start and end, the arrow keys move one second (five with Shift).
 
@@ -41,7 +60,7 @@ GIFs can be up to 60 seconds. They grow quickly, so a clip over ten seconds or s
 
 ## Images
 
-Add any number of images, pick a format, and press **Convert**. With a size limit on, Quickslop keeps the best quality that fits and only makes the picture smaller if it has to.
+Add any number of images from your PC, a link or a copied picture, pick a format, and press **Convert**. With a size limit on, Quickslop keeps the best quality that fits and only makes the picture smaller if it has to.
 
 **Enhance** cleans up noise, colour and softness; drag the line to compare. **Enlarge** makes a picture 2 or 4 times bigger:
 
@@ -57,15 +76,15 @@ What it handles:
 ## Good to know
 
 - **Where things go:** clips are saved in `Videos\Quickslop`, images and GIFs in `Pictures\Quickslop`. Your originals are never changed.
-- **Going online:** Quickslop only does that for YouTube links and to update its libraries once a week.
+- **Going online:** Quickslop only does that for links and to update its libraries once a week. Opening a link downloads that video or image to your PC so you can edit it.
 - **How long can a clip be?** For typical 60 fps gameplay in 20 MB: about 0:50 at 1080p60, 1:45 at 720p60, 3:00 at 720p30, 4:50 at 480p. Quickslop samples each video and adjusts these, since calm footage can run longer.
-- **YouTube asks you to sign in?** That's up to YouTube, and most links don't need it. Choose your browser under the link:
-  - **Edge, Chrome, Brave, Opera or Vivaldi** opens a separate sign-in window. Sign in to YouTube there, then close it. You only do this once. Quickslop never sees your password. The sign-in stays on this PC in `%LOCALAPPDATA%\Quickslop\sign-in`, and **Delete** next to it under **Saved sign-ins** removes it.
+- **Asked to sign in?** That's up to each site. Reddit asks for every post, while YouTube and X only ask for some. Quickslop starts signed out every time, and only uses an account after you choose a browser under the link. Each site has its own choice:
+  - **Edge, Chrome, Brave, Opera or Vivaldi** opens a separate sign-in window. Sign in to the site there, then close it. Next time, choosing that browser is enough. Quickslop never sees your password. The sign-in stays on this PC in `%LOCALAPPDATA%\Quickslop\sign-in`, and **Delete** next to it under **Saved sign-ins** removes it.
   - **Firefox** uses the account you're already signed in to there.
   - **A cookies.txt file** exported from any browser works too. That file works like a password, so keep it private.
-  - YouTube can restrict accounts that are used with download tools, so a spare account is safer than your main one.
-- **YouTube links stop working?** Close Quickslop and start it again. It updates the downloader once a week; delete `lib\updated.txt` to update right away.
-- Only download videos you're allowed to use.
+  - Sites can restrict accounts that are used with download tools, so a spare account is safer than your main one.
+- **Links stop working?** Close Quickslop and start it again. It updates the downloader once a week; delete `lib\updated.txt` to update right away.
+- Only use videos and images you're allowed to use.
 
 ## Files
 
@@ -77,8 +96,9 @@ What it handles:
 | `images.py` | Image conversion, size limits and enhancement |
 | `upscale.py` | AI enlarging |
 | `gifs.py` | GIFs: parts, speeds, captions and openings |
-| `links.py` | YouTube downloads |
-| `browsers.py` | Signing in to YouTube with the browser you choose |
+| `links.py` | Links to videos and images |
+| `posts.py` | Finds what's in an X or Reddit post |
+| `browsers.py` | Signing in to a site with the browser you choose |
 | `desktop.py` | Brings folders and sign-in windows to the front |
 | `static/` | The interface |
 | `tests/` | `python -m unittest discover tests`, after starting Quickslop once |

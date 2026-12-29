@@ -452,3 +452,5 @@ function drawGifResults() {
 
 loadFormats();
 listen();
+// Clicking the video or the preview opens another one, as on the Video tab.
+$("panes").addEventListener("click", chooseFile);
