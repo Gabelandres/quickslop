@@ -1,0 +1,13 @@
+# Made on each PC
+/lib/
+/lib-new/
+/cache/
+/settings.json
+/quickslop.log
+__pycache__/
+
+# Tools that come with the downloads, see REQUIREMENTS.md
+/python/
+/tools/
+/upscaler/
+/licenses/

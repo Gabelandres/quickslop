@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quickslop</title>
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-tier="sharp">
+
+<header class="bar">
+  <span class="brand">Quickslop</span>
+  <nav class="tabs" aria-label="Work on">
+    <button id="tabVideo" aria-current="page">Video</button>
+    <button id="tabGif">GIF</button>
+    <button id="tabImages">Images</button>
+  </nav>
+  <span class="source-name" id="sourceName"></span>
+  <button class="quiet" id="useVideo" hidden>Use the open video</button>
+  <button class="quiet" id="openAnother" hidden>Open another video</button>
+</header>
+
+<div class="notice" id="notice" role="alert" hidden>
+  <p id="noticeText"></p>
+  <div class="notice-actions">
+    <span id="signIn" hidden>
+      <button class="quiet" data-sign-in="firefox">Use my Firefox sign-in</button>
+      <button class="quiet" data-sign-in="file">Use a cookies.txt file</button>
+    </span>
+    <button class="quiet" id="dismiss">Dismiss</button>
+  </div>
+</div>
+
+<main id="start" class="start">
+  <h1 id="startTitle">Fit a replay under 20&nbsp;MB</h1>
+  <form id="linkForm" class="link-form">
+    <label for="link">YouTube link</label>
+    <div class="link-row">
+      <input id="link" type="text" autocomplete="off" spellcheck="false" placeholder="https://www.youtube.com/watch?v=…">
+      <button class="main" type="submit">Get video</button>
+    </div>
+  </form>
+  <div class="file-row">
+    <button class="quiet" id="browse">Choose a video on this PC</button>
+    <span>or drop one anywhere in this window</span>
+  </div>
+
+  <form id="sectionForm" class="section-form" hidden>
+    <h2 id="sectionTitle"></h2>
+    <p id="sectionText"></p>
+    <div class="times">
+      <label>From <input id="sectionStart" class="time" type="text" autocomplete="off"></label>
+      <label>To <input id="sectionEnd" class="time" type="text" autocomplete="off"></label>
+      <button class="main" type="submit">Download this part</button>
+      <button class="quiet" type="button" id="sectionAll">Download all of it</button>
+    </div>
+  </form>
+
+  <div class="job" data-job hidden></div>
+</main>
+
+<main id="editor" class="editor" hidden>
+  <section class="stage" aria-label="Video">
+    <video id="video" preload="auto" playsinline></video>
+    <div class="crop-frame" id="cropFrame" hidden>
+      <div class="crop-box" id="cropBox" tabindex="0" role="group" aria-label="Part of the video to keep. Arrow keys move it, Shift and arrow keys resize it.">
+        <i data-grab="nw"></i><i data-grab="n"></i><i data-grab="ne"></i><i data-grab="e"></i>
+        <i data-grab="se"></i><i data-grab="s"></i><i data-grab="sw"></i><i data-grab="w"></i>
+      </div>
+    </div>
+    <div class="watching" id="watching" hidden>
+      <span>Finished clip</span>
+      <button class="quiet" id="stopWatching">Back to trimming</button>
+    </div>
+  </section>
+
+  <aside class="side">
+    <div class="verdict" aria-live="polite">
+      <strong id="tier"></strong>
+      <span id="detail"></span>
+      <p id="advice"></p>
+    </div>
+
+    <fieldset class="settings">
+      <legend class="sr">Clip settings</legend>
+      <div class="setting">
+        <span id="limitLabel">Size limit</span>
+        <div class="pair three" role="radiogroup" aria-labelledby="limitLabel">
+          <label><input type="radio" name="limit" value="20" checked><span>20 MB</span></label>
+          <label><input type="radio" name="limit" value="10"><span>10 MB</span></label>
+          <label><input type="radio" name="limit" value="own"><span>Custom</span></label>
+        </div>
+      </div>
+      <label class="setting" id="ownLimitRow" hidden><span>Up to</span>
+        <span class="with-unit"><input id="ownLimit" type="number" min="1" max="4000" step="any" value="50"> MB</span>
+      </label>
+      <p class="note" id="limitNote" hidden>Free Discord stops at 20 MB.</p>
+      <label class="setting"><span>Resolution</span><select id="height"></select></label>
+      <div class="setting" id="sizeRow" hidden><span id="sizeLabel">Size</span>
+        <span class="with-unit" role="group" aria-labelledby="sizeLabel">
+          <input id="sizeWidth" type="number" min="16" max="4096" step="1" aria-label="Width in pixels"> ×
+          <input id="sizeHeight" type="number" min="16" max="4096" step="1" aria-label="Height in pixels">
+        </span>
+      </div>
+      <label class="check indent" id="shapeRow" hidden><input type="checkbox" id="keepShape" checked><span>Keep the shape</span></label>
+      <label class="setting"><span>Crop</span>
+        <select id="crop">
+          <option value="">Off</option><option value="free">Any shape</option><option value="16:9">16:9 wide</option>
+          <option value="9:16">9:16 tall</option><option value="1:1">1:1 square</option><option value="4:5">4:5 portrait</option><option value="4:3">4:3 classic</option>
+        </select>
+      </label>
+      <p class="note" id="cropNote" hidden></p>
+      <label class="setting" id="fpsRow"><span>Frame rate</span><select id="fps"></select></label>
+      <label class="setting" id="soundRow"><span>Sound</span><select id="sound"></select></label>
+    </fieldset>
+
+    <button class="main big" id="export">Make the clip</button>
+    <button class="main big" id="fixLength" hidden></button>
+    <div class="job" data-job hidden></div>
+  </aside>
+
+  <section class="trim" id="trim" aria-label="Trim">
+    <div class="track" id="track">
+      <div class="film" id="film"></div>
+      <div class="shade" id="shadeLeft"></div>
+      <div class="shade" id="shadeRight"></div>
+      <div class="window" id="window"></div>
+      <div class="handle" id="handleStart" role="slider" tabindex="0" aria-label="Clip start"></div>
+      <div class="handle end" id="handleEnd" role="slider" tabindex="0" aria-label="Clip end"></div>
+      <div class="playhead" id="playhead"></div>
+    </div>
+    <div class="ruler" id="ruler" aria-label="How long the clip can be at each quality"></div>
+
+    <div class="controls">
+      <div class="group">
+        <button class="quiet" id="play">Play</button>
+        <button class="quiet" id="mute">Mute preview</button>
+        <span class="now" id="now">0:00.0</span>
+      </div>
+      <div class="group">
+        <button class="quiet" id="setStart" title="Shortcut: I">Start here</button>
+        <label>Start <input id="startTime" class="time" type="text" autocomplete="off"></label>
+        <label>End <input id="endTime" class="time" type="text" autocomplete="off"></label>
+        <button class="quiet" id="setEnd" title="Shortcut: O">End here</button>
+      </div>
+      <span class="length">Clip length <b id="length"></b></span>
+    </div>
+  </section>
+
+  <section class="results" id="results" aria-label="Finished clips" hidden></section>
+</main>
+
+<main id="gif" class="editor gif" hidden>
+  <section class="panes" id="panes">
+    <figure class="stage" id="gifSource">
+      <video id="gifVideo" preload="auto" playsinline></video>
+      <figcaption class="tag">Video</figcaption>
+    </figure>
+    <figure class="stage">
+      <img id="gifPreview" alt="Preview of the GIF" hidden>
+      <figcaption class="tag" id="gifPreviewTag">GIF preview</figcaption>
+      <p class="problem" id="gifProblem" hidden></p>
+    </figure>
+  </section>
+
+  <aside class="side">
+    <fieldset class="settings">
+      <legend>Caption</legend>
+      <label class="sr" for="caption">Caption text</label>
+      <textarea id="caption" rows="2" maxlength="300" placeholder="Leave empty for no white bar"></textarea>
+      <div class="setting">
+        <span id="barLabel">White bar</span>
+        <div class="pair" role="radiogroup" aria-labelledby="barLabel">
+          <label><input type="radio" name="barAt" value="top" checked><span>Top</span></label>
+          <label><input type="radio" name="barAt" value="bottom"><span>Bottom</span></label>
+        </div>
+      </div>
+      <label class="setting"><span>Lettering</span>
+        <select id="font"><option value="meme">Meme bold</option><option value="impact">Impact</option><option value="plain">Plain</option><option value="comic">Comic Sans</option></select>
+      </label>
+      <label class="setting"><span>Text size</span>
+        <select id="textSize"><option value="0.06">Small</option><option value="0.08" selected>Medium</option><option value="0.108">Large</option></select>
+      </label>
+    </fieldset>
+    <fieldset class="settings">
+      <legend>GIF</legend>
+      <label class="setting" id="lengthRow"><span>Length</span>
+        <span class="slider"><input type="range" id="stillLength" min="0.5" max="15" step="0.5" value="3"><output id="stillLengthText"></output></span>
+      </label>
+      <label class="setting"><span>Opening</span><select id="opening"></select></label>
+      <label class="setting"><span>Loop</span>
+        <select id="forever"><option value="1">Forever</option><option value="">Play once</option></select>
+      </label>
+      <label class="setting"><span>Size</span>
+        <select id="gifSize"><option value="320">Small, 320 px</option><option value="480" selected>Medium, 480 px</option><option value="640">Large, 640 px</option><option value="800">Largest, 800 px</option></select>
+      </label>
+      <label class="setting"><span>Smoothness</span>
+        <select id="gifFps"><option value="10">10 fps</option><option value="15">15 fps</option><option value="20" selected>20 fps</option><option value="25">25 fps</option><option value="33">33 fps</option></select>
+      </label>
+      <div class="setting">
+        <span id="gifLimitLabel">Size limit</span>
+        <div class="pair three" role="radiogroup" aria-labelledby="gifLimitLabel">
+          <label><input type="radio" name="gifLimit" value="20" checked><span>20 MB</span></label>
+          <label><input type="radio" name="gifLimit" value="10"><span>10 MB</span></label>
+          <label><input type="radio" name="gifLimit" value="0"><span>None</span></label>
+        </div>
+      </div>
+    </fieldset>
+    <button class="main big" id="makeGif">Make the GIF</button>
+    <div class="job" data-job hidden></div>
+  </aside>
+
+  <section class="trim" id="gifTrim" aria-label="Parts of the video">
+    <div class="overview" id="gifOverview" title="The whole video. Click to go somewhere else in it.">
+      <div class="film" id="gifWhole"></div>
+      <div id="partMarks"></div>
+      <div class="view" id="gifView"></div>
+    </div>
+    <div class="track" id="gifTrack">
+      <div class="film" id="gifFilm"></div>
+      <div id="partWindows"></div>
+      <div class="playhead" id="gifPlayhead"></div>
+    </div>
+    <div class="controls">
+      <div class="group">
+        <button class="quiet" id="gifPlay">Play</button>
+        <button class="quiet" id="partStart">Start here</button>
+        <button class="quiet" id="partEnd">End here</button>
+        <span class="now" id="gifNow">0:00.0</span>
+        <button class="quiet" id="zoomOut" aria-label="Zoom the timeline out" title="Zoom the timeline out">−</button>
+        <button class="quiet" id="zoomIn" aria-label="Zoom the timeline in" title="Zoom the timeline in">+</button>
+      </div>
+      <span class="length">GIF length <b id="gifLength"></b></span>
+    </div>
+    <ol class="parts" id="parts"></ol>
+    <button class="quiet" id="addPart">Add another part</button>
+  </section>
+
+  <section class="results" id="gifResults" aria-label="Finished GIFs" hidden></section>
+</main>
+
+<main id="picturesStart" class="start" hidden>
+  <h1>Convert, shrink or clean up images</h1>
+  <div class="file-row">
+    <button class="main" data-add-pictures>Choose images</button>
+    <span>or drop them anywhere in this window</span>
+  </div>
+  <p class="hint">Opens JPG, PNG, WebP, GIF, AVIF, iPhone HEIC, SVG, TIFF, PSD, camera raw files and more.</p>
+  <div class="job" data-job hidden></div>
+</main>
+
+<main id="pictures" class="editor pictures" hidden>
+  <section class="stage" id="compare" aria-label="Before and after">
+    <img id="before" alt="Before">
+    <img id="after" alt="After" hidden>
+    <span class="tag" id="beforeTag">Before</span>
+    <span class="tag right" id="afterTag">After</span>
+    <div class="divider" id="divider"></div>
+    <input type="range" id="slide" min="0" max="100" value="50" step="0.1" aria-label="Slide between before and after">
+    <button class="spot" id="spot" aria-label="Choose which part to look at closely. Arrow keys move it." hidden><img alt=""><i></i></button>
+    <p class="busy" id="previewBusy" hidden>Working on the preview…</p>
+  </section>
+
+  <aside class="side">
+    <fieldset class="settings">
+      <legend class="sr">Image settings</legend>
+      <label class="setting"><span>Convert to</span><select id="to"></select></label>
+      <p class="note" id="toNote"></p>
+      <label class="setting" id="levelRow"><span>Quality</span>
+        <select id="level"><option value="0">Best</option><option value="1">High</option><option value="2">Small file</option></select>
+      </label>
+      <div class="setting">
+        <span id="pictureLimitLabel">Size limit</span>
+        <div class="pair three" role="radiogroup" aria-labelledby="pictureLimitLabel">
+          <label><input type="radio" name="pictureLimit" value="20" checked><span>20 MB</span></label>
+          <label><input type="radio" name="pictureLimit" value="10"><span>10 MB</span></label>
+          <label><input type="radio" name="pictureLimit" value="0"><span>None</span></label>
+        </div>
+      </div>
+    </fieldset>
+    <fieldset class="settings">
+      <legend>Enhance</legend>
+      <label class="check"><input type="checkbox" id="noise"><span>Clean up noise</span></label>
+      <label class="check"><input type="checkbox" id="colour"><span>Fix colour and contrast</span></label>
+      <label class="check"><input type="checkbox" id="sharpen"><span>Sharpen</span></label>
+      <label class="setting"><span>Enlarge</span>
+        <select id="enlarge"><option value="1">No</option><option value="2">2 times</option><option value="4">4 times</option></select>
+      </label>
+      <label class="setting" id="methodRow" hidden><span>Method</span>
+        <select id="method"><option value="photo">AI: photo or game</option><option value="drawing">AI: anime or art</option><option value="stretch">Simple stretch</option></select>
+      </label>
+      <p class="note" id="methodNote" hidden></p>
+    </fieldset>
+    <button class="main big" id="convert">Convert</button>
+    <div class="job" data-job hidden></div>
+  </aside>
+
+  <section class="list" aria-label="Images">
+    <div class="list-top">
+      <button class="quiet" data-add-pictures>Add images</button>
+      <button class="quiet" id="clearPictures">Clear list</button>
+      <span class="space"></span>
+      <button class="main" id="copyPictures" hidden>Copy</button>
+      <button class="quiet" id="revealPictures" hidden>Show in folder</button>
+    </div>
+    <ul id="pictureList"></ul>
+  </section>
+</main>
+
+<div class="drop" id="drop" hidden><p>Drop to open</p></div>
+
+<script src="/static/app.js"></script>
+<script src="/static/pictures.js"></script>
+<script src="/static/gif.js"></script>
+</body>
+</html>
