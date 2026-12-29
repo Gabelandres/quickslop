@@ -33,7 +33,7 @@ DOWNLOADS = {
         "realesrgan-ncnn-vulkan-20220424-windows.zip",
         "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d"),
 }  # fmt: skip
-APP = ["*.py", "*.md", "Start Quickslop.bat", "static/*", "tests/*.py"]
+APP = ["*.py", "*.md", "LICENSE", "Start Quickslop.bat", "static/*", "tests/*.py"]
 
 
 def fetch(folder: Path) -> dict[str, Path]:

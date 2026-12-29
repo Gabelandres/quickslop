@@ -77,4 +77,6 @@ What it handles:
 | `static/` | The interface |
 | `tests/` | `python -m unittest discover tests`, after starting Quickslop once |
 
-The other programs and libraries Quickslop uses are listed in [THIRD-PARTY.md](THIRD-PARTY.md).
+## Licence
+
+Quickslop's own code is under the [MIT licence](LICENSE). The other programs and libraries it uses keep their own licences, listed in [THIRD-PARTY.md](THIRD-PARTY.md).
