@@ -23,6 +23,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
+import browsers
+import desktop
 import links
 import media
 from media import NO_WINDOW, Cancelled, MediaError, Runner, Settings
@@ -132,7 +134,14 @@ class App:
         except (OSError, ValueError):
             self.cookies = None
 
+        self.browsers = [{"id": key, "name": browser["name"]} for key, browser in browsers.installed().items()]
+
     # ---- state
+
+    def _show_sign_in(self) -> str:
+        """Which choice is in use: a browser's id, file, or nothing."""
+        chosen = self.cookies or {}
+        return chosen.get("browser") or chosen.get("window") or ("file" if chosen.get("file") else "")
 
     def snapshot(self) -> dict:
         source = None
@@ -151,7 +160,9 @@ class App:
             "job": self.job,
             "error": self.error,
             "results": results,
-            "signIn": self.cookies,
+            "signIn": self._show_sign_in(),
+            "browsers": self.browsers,
+            "savedSignIns": browsers.saved(),
             "still": still,
             "gifs": [{k: v for k, v in r.items() if k != "path"} for r in self.gifs],
             "pictures": [self._show_picture(item) for item in list(self.pictures)],
@@ -523,6 +534,36 @@ class App:
         SETTINGS.write_text(json.dumps({"sign_in": choice}, indent=2), encoding="utf-8")
         self.touch(cookies=choice, error=None)
 
+    def sign_in(self, how: str, link: str) -> None:
+        """Use a browser's YouTube sign-in, then carry on with the link that was waiting for it, if any."""
+        if how == "firefox" or browsers.signed_in(how):
+            self.set_sign_in({"browser": how} if how == "firefox" else {"window": how})
+            if link:
+                self.open_text(link)
+            return
+        name = next((b["name"] for b in self.browsers if b["id"] == how), None)
+        if not name:
+            raise MediaError("That browser isn't on this PC. Choose another one.")
+
+        def work(runner: Runner) -> None:
+            browsers.sign_in(how, runner)
+            self.set_sign_in({"window": how})
+            if link:
+                self.progress(None, "Finding the video")
+                self._look_up(link, runner)
+
+        self.begin("sign-in", f"Sign in to YouTube in the {name} window, then close that window", work)
+
+    def delete_sign_in(self, key: str) -> None:
+        if self.job:
+            raise MediaError("Something is still running. Wait for it, or cancel it.")
+        try:
+            browsers.forget(key)
+        finally:
+            if (self.cookies or {}).get("window") == key:
+                self.set_sign_in(None)
+            self.touch()
+
 
 app = App()
 
@@ -765,16 +806,19 @@ class Handler(BaseHTTPRequestHandler):
             return app.copy_to_clipboard([app.result(data["id"])["path"]])
         if path == "/api/reveal":
             target = app.result(data["id"])["path"]
-            subprocess.Popen(f'explorer /select,"{target}"')
-            return None
+            return desktop.show_in_folder(target)
         if path == "/api/sign-in":
-            how = data.get("how")
-            if how == "firefox":
-                return app.set_sign_in({"browser": "firefox"})
+            how, link = str(data.get("how") or ""), str(data.get("link") or "")
+            link = link if links.is_link(link) else ""
             if how == "file":
                 chosen = app.choose_files("Choose your cookies.txt", "Cookies file|*.txt")
-                return app.set_sign_in({"file": chosen[0]}) if chosen else {"skipped": True}
-            return app.set_sign_in(None)
+                if chosen:
+                    app.set_sign_in({"file": chosen[0]})
+                    return app.open_text(link) if link else None
+                return app.touch()  # Puts the list back on the choice still in use.
+            return app.sign_in(how, link) if how else app.set_sign_in(None)
+        if path == "/api/delete-sign-in":
+            return app.delete_sign_in(str(data.get("browser") or ""))
         if path == "/api/gif/browse":
             kinds = " ".join(f"*{ext}" for ext in picture_tools().readable())
             chosen = app.choose_files("Choose a video or picture", f"Videos and pictures|{VIDEO_TYPES} {kinds}")
@@ -803,8 +847,7 @@ class Handler(BaseHTTPRequestHandler):
             return app.copy_to_clipboard(app.picture_results(data.get("id")))
         if path == "/api/pictures/reveal":
             target = app.picture_results(data.get("id"))[-1]
-            subprocess.Popen(f'explorer /select,"{target}"')
-            return None
+            return desktop.show_in_folder(target)
         raise MediaError("Unknown request.")
 
     def reply_gif(self, body: bytes | None) -> None:

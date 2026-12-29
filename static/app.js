@@ -104,6 +104,7 @@ function draw() {
   if (!editing) document.body.dataset.tier = "sharp";
 
   drawNotice();
+  drawSignIn();
   drawJob();
   drawLink();
   drawPictures();
@@ -119,12 +120,39 @@ function drawNotice() {
   const message = localError || state.error?.message || "";
   $("notice").hidden = !message;
   $("noticeText").textContent = message;
-  const signIn = !localError && state.error?.kind === "sign-in";
-  $("signIn").hidden = !signIn;
-  if (signIn) {
-    $("noticeText").textContent +=
-      " Sign in to YouTube in Firefox, or export a cookies.txt file from your browser. That file works like a password, so don't share it.";
+}
+
+const SIGN_IN_HINTS = {
+  "": "Only needed when YouTube asks for it.",
+  firefox: "Uses the YouTube account you're signed in to in Firefox.",
+  file: "That file works like a password, so don't share it.",
+};
+function drawSavedSignIns() {
+  const box = $("savedSignIns"), saved = state.savedSignIns || [];
+  box.hidden = !saved.length;
+  box.querySelector("ul").replaceChildren(...saved.map(({ id, name }) => {
+    const item = document.createElement("li"), button = document.createElement("button");
+    button.type = "button";
+    button.className = "quiet";
+    button.textContent = "Delete";
+    button.setAttribute("aria-label", `Delete the ${name} sign-in`);
+    button.disabled = Boolean(state.job);
+    button.onclick = () => { button.disabled = true; act("/api/delete-sign-in", { browser: id }); };
+    item.append(name, button);
+    return item;
+  }));
+}
+function drawSignIn() {
+  const list = $("signInWith"), browsers = state.browsers || [];
+  if (list.options.length !== browsers.length + 2) {
+    list.replaceChildren(new Option("Nothing, stay signed out", ""), ...browsers.map((b) => new Option(b.name, b.id)), new Option("A cookies.txt file", "file"));
   }
+  if (state.job?.kind !== "sign-in") list.value = state.signIn;
+  list.disabled = Boolean(state.job);
+  list.parentElement.classList.toggle("asked", state.error?.kind === "sign-in");
+  drawSavedSignIns();
+  $("signInHint").textContent = SIGN_IN_HINTS[list.value]
+    ?? "Uses its own sign-in window, separate from your normal browsing. You only sign in once.";
 }
 
 function drawJob() {
@@ -750,12 +778,11 @@ $("openAnother").onclick = () => {
   if (goingBack) $("link").focus();
 };
 $("dismiss").onclick = () => act("/api/dismiss");
-for (const button of document.querySelectorAll("[data-sign-in]")) {
-  button.onclick = async () => {
-    const done = await act("/api/sign-in", { how: button.dataset.signIn });
-    if (done && !done.skipped && lastLink) openText(lastLink);
-  };
-}
+$("signInWith").onchange = async () => {
+  // When YouTube has just asked for a sign-in, carry on with that link straight after.
+  const link = state.error?.kind === "sign-in" ? lastLink : "";
+  if (!await act("/api/sign-in", { how: $("signInWith").value, link })) drawSignIn();
+};
 
 $("export").onclick = () => {
   stopWatching();

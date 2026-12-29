@@ -24,10 +24,6 @@
 <div class="notice" id="notice" role="alert" hidden>
   <p id="noticeText"></p>
   <div class="notice-actions">
-    <span id="signIn" hidden>
-      <button class="quiet" data-sign-in="firefox">Use my Firefox sign-in</button>
-      <button class="quiet" data-sign-in="file">Use a cookies.txt file</button>
-    </span>
     <button class="quiet" id="dismiss">Dismiss</button>
   </div>
 </div>
@@ -39,6 +35,15 @@
     <div class="link-row">
       <input id="link" type="text" autocomplete="off" spellcheck="false" placeholder="https://www.youtube.com/watch?v=…">
       <button class="main" type="submit">Get video</button>
+    </div>
+    <div class="sign-in">
+      <label for="signInWith">Sign in to YouTube with</label>
+      <select id="signInWith"></select>
+    </div>
+    <p class="hint small" id="signInHint"></p>
+    <div class="saved" id="savedSignIns" hidden>
+      <span>Saved sign-ins</span>
+      <ul></ul>
     </div>
   </form>
   <div class="file-row">

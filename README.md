@@ -59,7 +59,11 @@ What it handles:
 - **Where things go:** clips are saved in `Videos\Quickslop`, images and GIFs in `Pictures\Quickslop`. Your originals are never changed.
 - **Going online:** Quickslop only does that for YouTube links and to update its libraries once a week.
 - **How long can a clip be?** For typical 60 fps gameplay in 20 MB: about 0:50 at 1080p60, 1:45 at 720p60, 3:00 at 720p30, 4:50 at 480p. Quickslop samples each video and adjusts these, since calm footage can run longer.
-- **YouTube asks you to sign in?** Quickslop can use your Firefox sign-in or a `cookies.txt` file. That file works like a password, so keep it private.
+- **YouTube asks you to sign in?** That's up to YouTube, and most links don't need it. Choose your browser under the link:
+  - **Edge, Chrome, Brave, Opera or Vivaldi** opens a separate sign-in window. Sign in to YouTube there, then close it. You only do this once. Quickslop never sees your password. The sign-in stays on this PC in `%LOCALAPPDATA%\Quickslop\sign-in`, and **Delete** next to it under **Saved sign-ins** removes it.
+  - **Firefox** uses the account you're already signed in to there.
+  - **A cookies.txt file** exported from any browser works too. That file works like a password, so keep it private.
+  - YouTube can restrict accounts that are used with download tools, so a spare account is safer than your main one.
 - **YouTube links stop working?** Close Quickslop and start it again. It updates the downloader once a week; delete `lib\updated.txt` to update right away.
 - Only download videos you're allowed to use.
 
@@ -74,6 +78,8 @@ What it handles:
 | `upscale.py` | AI enlarging |
 | `gifs.py` | GIFs: parts, speeds, captions and openings |
 | `links.py` | YouTube downloads |
+| `browsers.py` | Signing in to YouTube with the browser you choose |
+| `desktop.py` | Brings folders and sign-in windows to the front |
 | `static/` | The interface |
 | `tests/` | `python -m unittest discover tests`, after starting Quickslop once |
 
